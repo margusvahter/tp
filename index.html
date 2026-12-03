@@ -46,33 +46,34 @@ button:disabled{opacity:.5}
 <p class="wait" id="wait">Avan…</p>
 <script>
 {
-const SALT = "5rK1TJ0pIjdFZRO1xI3FFw==", ITER = 600000, KEY = "toopakkumised.key";
+const SALT = "5rK1TJ0pIjdFZRO1xI3FFw==", ITER = 600000, PK = "toopakkumised.pk";
 const b64d = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-const b64e = u => btoa(String.fromCharCode(...u));
+const b64e = u => { let s = ""; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); };
 const norm = s => s.toLowerCase().replace(/[^a-z0-9]/g, "");
-async function derive(pass){
+async function get(name){ const r = await fetch(name + "?t=" + Date.now(), {cache:"no-store"}); if (!r.ok) throw new Error("net"); return r.json(); }
+async function unlockKey(pass){
   const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(norm(pass)), "PBKDF2", false, ["deriveBits"]);
-  return new Uint8Array(await crypto.subtle.deriveBits({name:"PBKDF2", hash:"SHA-256", salt:b64d(SALT), iterations:ITER}, base, 256));
+  const raw = await crypto.subtle.deriveBits({name:"PBKDF2", hash:"SHA-256", salt:b64d(SALT), iterations:ITER}, base, 256);
+  const aes = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+  const o = await get("key.enc");
+  return new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM", iv:b64d(o.iv)}, aes, b64d(o.ct)));
 }
-async function decrypt(raw, o){
-  const k = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
-  return new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM", iv:b64d(o.iv)}, k, b64d(o.ct)));
+async function open(pkcs8){
+  const priv = await crypto.subtle.importKey("pkcs8", pkcs8, {name:"RSA-OAEP", hash:"SHA-256"}, false, ["decrypt"]);
+  const o = await get("app.enc");
+  const k = await crypto.subtle.decrypt({name:"RSA-OAEP"}, priv, b64d(o.k));
+  const aes = await crypto.subtle.importKey("raw", k, "AES-GCM", false, ["decrypt"]);
+  return new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM", iv:b64d(o.iv)}, aes, b64d(o.ct)));
 }
-async function getApp(){ const r = await fetch("app.enc?t=" + Date.now(), {cache:"no-store"}); if (!r.ok) throw new Error("net"); return r.json(); }
 function showLock(msg){ document.getElementById("wait").hidden = true; document.getElementById("lock").hidden = false; document.getElementById("err").textContent = msg || ""; setTimeout(() => document.getElementById("code").focus(), 50); }
 function launch(html){ document.open(); document.write(html); document.close(); }
-async function tryOpen(raw){
-  const app = await getApp();
-  const html = await decrypt(raw, app);
-  launch(html);
-}
 (async () => {
-  let stored = null; try { stored = localStorage.getItem(KEY); } catch {}
+  let stored = null; try { stored = localStorage.getItem(PK); } catch {}
   if (!stored) return showLock();
-  try { await tryOpen(b64d(stored)); }
+  try { launch(await open(b64d(stored))); }
   catch (e) {
     if (String(e && e.message) === "net") return showLock("Võrguühendus puudub. Proovi uuesti.");
-    try { localStorage.removeItem(KEY); } catch {}
+    try { localStorage.removeItem(PK); } catch {}
     showLock("Kood on muutunud. Sisesta uus kood.");
   }
 })();
@@ -82,10 +83,9 @@ document.getElementById("f").addEventListener("submit", async ev => {
   if (norm(v).length < 8) { showLock("Kood on liiga lühike."); return; }
   const btn = document.getElementById("go"); btn.disabled = true; btn.textContent = "Kontrollin…";
   try {
-    const raw = await derive(v);
-    const app = await getApp();
-    const html = await decrypt(raw, app);
-    try { localStorage.setItem(KEY, b64e(raw)); } catch {}
+    const pkcs8 = await unlockKey(v);
+    const html = await open(pkcs8);
+    try { localStorage.setItem(PK, b64e(pkcs8)); } catch {}
     launch(html);
   } catch (e) {
     btn.disabled = false; btn.textContent = "Ava";
