@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="et">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Pakkumised">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<title>Pakkumised</title>
+<script>try{var t=localStorage.getItem("toopakkumised.theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch(e){}</script>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f2f2f7,#000);--cell:light-dark(#fff,#1c1c1e);--label:light-dark(#000,#fff);--label2:light-dark(rgba(60,60,67,.6),rgba(235,235,245,.6));--red:light-dark(#ff3b30,#ff453a);--orange:#f2541b}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--label);font:17px/1.3 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif;letter-spacing:-.022em;display:flex;align-items:center;justify-content:center;padding:24px max(24px,env(safe-area-inset-left)) calc(24px + env(safe-area-inset-bottom))}
+main{width:100%;max-width:340px;text-align:center}
+main[hidden]{display:none}
+img{width:72px;height:72px;border-radius:16px;margin-bottom:18px}
+h1{font-size:22px;line-height:28px;font-weight:700;margin:0 0 6px;letter-spacing:-.02em}
+p{margin:0 0 22px;font-size:15px;color:var(--label2)}
+input{width:100%;height:50px;border:0;border-radius:12px;background:var(--cell);color:var(--label);font-family:inherit;font-size:20px;text-align:center;letter-spacing:.08em;outline:none;-webkit-appearance:none;appearance:none}
+input:focus{box-shadow:0 0 0 3px color-mix(in srgb,var(--orange) 45%,transparent)}
+button{margin-top:12px;width:100%;height:50px;border:0;border-radius:12px;background:var(--orange);color:#fff;font-family:inherit;font-size:17px;font-weight:600;cursor:pointer}
+button:disabled{opacity:.5}
+.err{color:var(--red);margin:12px 0 0;min-height:20px}
+.wait{color:var(--label2);font-size:15px}
+</style>
+</head>
+<body>
+<main id="lock" hidden>
+  <img src="icons/icon-180.png" alt="">
+  <h1>Pakkumised</h1>
+  <p>Sisesta oma juurdepääsukood. Seda küsitakse sellel seadmel ainult üks kord.</p>
+  <form id="f"><input id="code" type="text" inputmode="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="xxxx-xxxx-xxxx" aria-label="Juurdepääsukood"><button id="go" type="submit">Ava</button></form>
+  <p class="err" id="err" role="alert"></p>
+</main>
+<p class="wait" id="wait">Avan…</p>
+<script>
+{
+const SALT = "5rK1TJ0pIjdFZRO1xI3FFw==", ITER = 600000, KEY = "toopakkumised.key";
+const b64d = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const b64e = u => btoa(String.fromCharCode(...u));
+const norm = s => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+async function derive(pass){
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(norm(pass)), "PBKDF2", false, ["deriveBits"]);
+  return new Uint8Array(await crypto.subtle.deriveBits({name:"PBKDF2", hash:"SHA-256", salt:b64d(SALT), iterations:ITER}, base, 256));
+}
+async function decrypt(raw, o){
+  const k = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+  return new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM", iv:b64d(o.iv)}, k, b64d(o.ct)));
+}
+async function getApp(){ const r = await fetch("app.enc?t=" + Date.now(), {cache:"no-store"}); if (!r.ok) throw new Error("net"); return r.json(); }
+function showLock(msg){ document.getElementById("wait").hidden = true; document.getElementById("lock").hidden = false; document.getElementById("err").textContent = msg || ""; setTimeout(() => document.getElementById("code").focus(), 50); }
+function launch(html){ document.open(); document.write(html); document.close(); }
+async function tryOpen(raw){
+  const app = await getApp();
+  const html = await decrypt(raw, app);
+  launch(html);
+}
+(async () => {
+  let stored = null; try { stored = localStorage.getItem(KEY); } catch {}
+  if (!stored) return showLock();
+  try { await tryOpen(b64d(stored)); }
+  catch (e) {
+    if (String(e && e.message) === "net") return showLock("Võrguühendus puudub. Proovi uuesti.");
+    try { localStorage.removeItem(KEY); } catch {}
+    showLock("Kood on muutunud. Sisesta uus kood.");
+  }
+})();
+document.getElementById("f").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const v = document.getElementById("code").value;
+  if (norm(v).length < 8) { showLock("Kood on liiga lühike."); return; }
+  const btn = document.getElementById("go"); btn.disabled = true; btn.textContent = "Kontrollin…";
+  try {
+    const raw = await derive(v);
+    const app = await getApp();
+    const html = await decrypt(raw, app);
+    try { localStorage.setItem(KEY, b64e(raw)); } catch {}
+    launch(html);
+  } catch (e) {
+    btn.disabled = false; btn.textContent = "Ava";
+    showLock(String(e && e.message) === "net" ? "Võrguühendus puudub. Proovi uuesti." : "Vale kood.");
+  }
+});
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+</script>
+</body>
+</html>
